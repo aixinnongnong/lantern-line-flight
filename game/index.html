@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern Line — The Last Lighthouse Keeper of the Sky</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #10131f; overflow: hidden;
+    font-family: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
+    -webkit-user-select: none; user-select: none;
+  }
+  #stage { position: fixed; inset: 0; }
+  canvas#game {
+    display: block; width: 100%; height: 100%;
+    cursor: crosshair; touch-action: none;
+  }
+  #fallback {
+    position: fixed; inset: 0; display: none;
+    align-items: center; justify-content: center;
+    color: #f4e3c2; background: #10131f; text-align: center;
+    font-size: 18px; line-height: 1.6; padding: 24px;
+  }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="game" width="1280" height="800"></canvas></div>
+<div id="fallback">Lantern Line needs a desktop browser with canvas and JavaScript enabled.<br>
+Fly with the keyboard and mouse: W/S throttle, arrows or A/D to bank, F to drop cargo.</div>
+<script>
+  window.addEventListener('error', function () {
+    var f = document.getElementById('fallback');
+    if (f && !window.__lanternLineBooted) f.style.display = 'flex';
+  });
+</script>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
