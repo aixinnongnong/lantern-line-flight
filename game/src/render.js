@@ -67,7 +67,11 @@ export class Projector {
 }
 
 export class Particles {
-  constructor() { this.list = []; }
+  constructor() { this.list = []; this.rings = []; }
+  // an expanding shockwave ring, for the moment a lantern catches
+  ring(x, y, z, color) {
+    this.rings.push({ x, y, z, color, life: 1.15, maxLife: 1.15, r: 12 });
+  }
   spawn(x, y, z, vx, vy, vz, life, size, color, gravity = 0, drag = 0) {
     if (this.list.length > 900) this.list.shift();
     this.list.push({ x, y, z, vx, vy, vz, life, maxLife: life, size, color, gravity, drag });
@@ -91,14 +95,26 @@ export class Particles {
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
     }
     this.list = this.list.filter((p) => p.life > 0);
+    for (const r of this.rings) { r.life -= dt; r.r += dt * 260; }
+    this.rings = this.rings.filter((r) => r.life > 0);
   }
   draw(ctx, proj) {
+    for (const r of this.rings) {
+      const s = proj.point(r.x, r.y, r.z);
+      if (!s) continue;
+      const a = clamp(r.life / r.maxLife, 0, 1);
+      ctx.strokeStyle = r.color.replace('A', String((a * 0.8).toFixed(3)));
+      ctx.lineWidth = Math.max(2, 7 * a * s.scale);
+      ctx.beginPath();
+      ctx.ellipse(s.x, s.y, r.r * s.scale, r.r * s.scale * 0.42, 0, 0, TAU);
+      ctx.stroke();
+    }
     for (const p of this.list) {
       const s = proj.point(p.x, p.y, p.z);
       if (!s) continue;
       const a = clamp(p.life / p.maxLife, 0, 1);
       ctx.fillStyle = p.color.replace('A', String((a * 0.85).toFixed(3)));
-      const r = clamp(p.size * s.scale * 0.42, 0.7, 13);
+      const r = clamp(p.size * s.scale * 0.42, 0.7, 7);
       ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, TAU); ctx.fill();
     }
   }
@@ -321,12 +337,25 @@ function drawTerrain(ctx, view, proj) {
       color = mixColor(map.biome.shallow, palette.water, 0.55 + deep * 0.45);
       const sparkle = hash2(Math.floor(q.cx / cell), Math.floor(q.cz / cell), map.seed + Math.floor(time * 2.2));
       if (sparkle > 0.86 && palette.ambient > 0.4) color = mixColor(color, palette.glint, 0.5);
+      // the sun's glitter path: water aligned with the sun azimuth
+      // catches the light in a bright road toward the horizon
+      const azToQuad = Math.atan2(q.cx - cam.x, -(q.cz - cam.z));
+      let azDiff = Math.abs(azToQuad - palette.sunAzim) % TAU;
+      if (azDiff > Math.PI) azDiff = TAU - azDiff;
+      if (azDiff < 0.34 && palette.ambient > 0.35 && sparkle > 0.55) {
+        color = mixColor(color, palette.glint, (0.34 - azDiff) * 1.5 * (sparkle - 0.4));
+      }
       if (map.id === 'frostmere') color = mixColor(color, [205, 224, 238], 0.55); // lake ice sheen
     } else {
       color = terrainColor(map, q.cx, q.cz, hAvg, slope) || map.biome.sand;
       const gradX = (q.h10 - q.h00) / cell, gradZ = (q.h01 - q.h00) / cell;
       const shade = clamp(palette.ambient + (gradX * sunX + gradZ * sunZ) * -0.48, 0.3, 1.18);
       color = color.map((v) => clamp(v * shade * (1 - weather.dark * 0.42), 0, 255));
+      // surf foam breathing on the shoreline
+      if (hAvg < map.seaLevel + 4.5 && map.kind !== 'canyon') {
+        const foam = 0.30 + 0.22 * Math.sin(time * 1.7 + q.cx * 0.008 + q.cz * 0.006);
+        color = mixColor(color, [250, 248, 240], clamp(foam, 0, 0.55));
+      }
     }
     color = mixColor(color, hazeDim, fogFactor(Math.max(0, q.depth), weather));
     ctx.fillStyle = rgb(color);
@@ -389,6 +418,42 @@ function drawRunways(ctx, view, proj) {
           g.addColorStop(1, 'rgba(255,180,80,0)');
           ctx.fillStyle = g;
           ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(3, p.scale * 9), 0, TAU); ctx.fill();
+        }
+      }
+    }
+    // approach guidance when this strip is the landing objective: a
+    // sequenced "rabbit" of strobes running in to each threshold, and
+    // four PAPI boxes beside it that read white/red by glide angle
+    if (view.objective && view.objective.type === 'land' && view.objective.ref === r) {
+      for (const end of [-1, 1]) {
+        for (let i = 1; i <= 7; i++) {
+          const along = end * (r.len / 2 + i * 62);
+          const p = corner(along, 0, 2.2);
+          if (!p) continue;
+          const seq = (time * 2.4 + (7 - i) * 0.16) % 1.7;
+          const bright = seq < 0.22 ? 1 - seq / 0.22 : 0.14;
+          const R = Math.max(3, p.scale * 13);
+          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, R);
+          g.addColorStop(0, `rgba(235,245,255,${0.95 * bright})`);
+          g.addColorStop(1, 'rgba(180,215,255,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, TAU); ctx.fill();
+        }
+        // PAPI: two white two red on a 3-degree glide; more red = low
+        const plane = view.plane;
+        const distToStrip = Math.hypot(plane.x - r.x, plane.z - r.z);
+        const glide = Math.atan2(Math.max(0, plane.y - r.y), Math.max(60, distToStrip));
+        const whites = glide > 0.075 ? 4 : glide > 0.058 ? 3 : glide > 0.042 ? 2 : glide > 0.026 ? 1 : 0;
+        for (let i = 0; i < 4; i++) {
+          const p = corner(end * (r.len / 2 - 90), r.wid / 2 + 16 + i * 13, 3);
+          if (!p) continue;
+          const R = Math.max(2.6, p.scale * 8.5);
+          const col = i < whites ? '255,246,225' : '255,74,56';
+          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, R);
+          g.addColorStop(0, `rgba(${col},0.98)`);
+          g.addColorStop(1, `rgba(${col},0)`);
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, TAU); ctx.fill();
         }
       }
     }
@@ -521,6 +586,21 @@ function drawVillage(ctx, view, proj, v) {
       }
     }
   }
+  // chimney smoke drifting off the village, so it reads as lived-in
+  if (depth < 3000) {
+    for (let i = 0; i < 3; i++) {
+      const a = hash2(i, 17, v.seed) * TAU;
+      const sx = v.x + Math.cos(a) * 70, sz = v.z + Math.sin(a) * 70;
+      for (let puff = 0; puff < 3; puff++) {
+        const rise = ((view.time * 0.14 + puff / 3 + hash2(i, 19, v.seed)) % 1);
+        const p = proj.point(sx + rise * 26, v.y + 16 + rise * 34, sz);
+        if (!p) continue;
+        const R = Math.max(3, (5 + rise * 13) * p.scale);
+        ctx.fillStyle = `rgba(228,226,232,${(0.30 * (1 - rise)).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, TAU); ctx.fill();
+      }
+    }
+  }
   // village lantern pole at the green
   const poleBase = proj.point(v.x, v.y, v.z);
   const poleTop = proj.point(v.x, v.y + 17, v.z);
@@ -571,6 +651,18 @@ function drawBeacon(ctx, view, proj, b) {
   ctx.lineTo(top.x + wTop * 1.45, top.y - 9 * top.scale);
   ctx.closePath(); ctx.fill();
 
+  // the keeper's cottage at the tower's foot, one window always lit
+  drawBox(ctx, proj, b.x + 34, b.y, b.z + 18, 30, 14, 24, b.phase,
+    [236, 224, 200], [150, 66, 52], view);
+  const win = proj.point(b.x + 34, b.y + 8, b.z + 18);
+  if (win && palette.ambient < 0.9) {
+    const R = Math.max(4, 15 * win.scale);
+    const g = ctx.createRadialGradient(win.x, win.y, 0, win.x, win.y, R);
+    g.addColorStop(0, 'rgba(255,210,130,0.9)');
+    g.addColorStop(1, 'rgba(255,180,80,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(win.x, win.y, R, 0, TAU); ctx.fill();
+  }
   const lampY = top.y - 4.5 * top.scale;
   if (b.lit) {
     // rotating twin beams
@@ -776,6 +868,29 @@ function drawObjective(ctx, view, proj, obj) {
       ctx.fillStyle = grad;
       ctx.fillRect(p.x - Math.max(2, R * 0.05), flareTop.y, Math.max(4, R * 0.1), p.y - flareTop.y);
     }
+  } else if (obj.type === 'escort') {
+    // the lost post plane herself, distress flare popping, with a
+    // dashed companionship ring showing how close is close enough
+    const p = proj.point(obj.x, obj.y, obj.z);
+    if (!p) return;
+    const R = Math.max(20, obj.r * 0.5 * p.scale);
+    ctx.strokeStyle = 'rgba(160,235,255,0.75)';
+    ctx.lineWidth = Math.max(2, R * 0.035);
+    ctx.setLineDash([R * 0.16, R * 0.11]);
+    ctx.lineDashOffset = -time * R * 0.35;
+    ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+    const flare = 0.55 + 0.45 * Math.sin(time * 5.2);
+    const fg = ctx.createRadialGradient(p.x, p.y - R * 0.5, 0, p.x, p.y - R * 0.5, R * 0.55);
+    fg.addColorStop(0, `rgba(255,110,80,${0.85 * flare})`);
+    fg.addColorStop(1, 'rgba(255,90,60,0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath(); ctx.arc(p.x, p.y - R * 0.5, R * 0.55, 0, TAU); ctx.fill();
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    drawPlaneChase(ctx, view.escortDef, clamp(11.5 * p.scale, 12, 260),
+      0.38, 0, time * 30, { time, gearDown: false });
+    ctx.restore();
   } else if (obj.type === 'photo') {
     const p = proj.point(obj.x, obj.y, obj.z);
     if (!p) return;

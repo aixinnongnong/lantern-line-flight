@@ -135,7 +135,7 @@ function tape(ctx, x, y, wdt, hgt, value, step, fmt, label, color, u, dangerBelo
     ctx.beginPath();
     ctx.moveTo(x + wdt - 16 * u, ty); ctx.lineTo(x + wdt - 6 * u, ty);
     ctx.stroke();
-    if (Math.abs(ty - cy) > 25 * u) {
+    if (Math.abs(ty - cy) > 25 * u && ty > y + 36 * u && ty < y + hgt - 12 * u) {
       text(ctx, fmt(v), x + wdt - 20 * u, ty, 14 * u, danger ? '#ff9a7a' : 'rgba(244,233,212,0.85)', 'right', 600);
     }
   }
@@ -172,7 +172,7 @@ function drawAltitudeTape(ctx, view, u) {
 
 function drawObjectiveCard(ctx, view, u) {
   const { objective, plane: p, mission, objectiveIndex, objectiveTotal } = view;
-  const x = 18 * u, y = 16 * u, wdt = 330 * u, hgt = objective ? 104 * u : 62 * u;
+  const x = 18 * u, y = 16 * u, wdt = 330 * u, hgt = objective ? 116 * u : 62 * u;
   panel(ctx, x, y, wdt, hgt, 12 * u);
   text(ctx, mission ? `${mission.name.toUpperCase()} · ${objectiveIndex + 1}/${objectiveTotal}` : 'FREE FLIGHT',
     x + 16 * u, y + 20 * u, 13 * u, AMBER, 'left', 800, 1.6);
@@ -180,7 +180,10 @@ function drawObjectiveCard(ctx, view, u) {
     text(ctx, 'The sky is yours, keeper.', x + 16 * u, y + 44 * u, 16.5 * u, INK, 'left', 600);
     return;
   }
-  text(ctx, objective.label, x + 16 * u, y + 46 * u, 19.5 * u, INK, 'left', 700);
+  ctx.font = `700 ${19.5 * u}px "Avenir Next", "Segoe UI", system-ui, sans-serif`;
+  const labelW = ctx.measureText(objective.label).width;
+  const labelSize = labelW > wdt - 104 * u ? 19.5 * u * ((wdt - 104 * u) / labelW) : 19.5 * u;
+  text(ctx, objective.label, x + 16 * u, y + 46 * u, labelSize, INK, 'left', 700);
   const dist = Math.hypot(p.x - objective.x, p.z - objective.z);
   const bearing = Math.atan2(objective.x - p.x, -(objective.z - p.z));
   const rel = wrapAngle(bearing - p.heading);
@@ -197,10 +200,19 @@ function drawObjectiveCard(ctx, view, u) {
   ctx.moveTo(0, -r * 0.78); ctx.lineTo(r * 0.34, r * 0.5); ctx.lineTo(0, r * 0.24); ctx.lineTo(-r * 0.34, r * 0.5);
   ctx.closePath(); ctx.fill();
   ctx.restore();
-  text(ctx, `${objective.verb} · ${fmtDist(dist)}`, x + 16 * u, y + 76 * u, 14.5 * u, 'rgba(143,227,255,0.95)', 'left', 600);
-  if (view.photoProgress > 0) {
+  // verb + distance, shrunk to fit clear of the bearing dial
+  const verbLine = `${objective.verb} · ${fmtDist(dist)}`;
+  ctx.font = `600 ${14.5 * u}px "Avenir Next", "Segoe UI", system-ui, sans-serif`;
+  const verbW = ctx.measureText(verbLine).width;
+  const verbSize = verbW > wdt - 104 * u ? 14.5 * u * ((wdt - 104 * u) / verbW) : 14.5 * u;
+  text(ctx, verbLine, x + 16 * u, y + 74 * u, verbSize, 'rgba(143,227,255,0.95)', 'left', 600);
+  const progress = objective.type === 'photo' ? (view.photoProgress || 0)
+    : objective.type === 'escort' ? (view.escortProgress || 0) : 0;
+  if (progress > 0) {
+    text(ctx, objective.type === 'escort' ? 'SHE TRUSTS THE LIGHT…' : 'HOLD HER STEADY…',
+      x + 16 * u, y + 94 * u, 11 * u, 'rgba(255,196,92,0.9)', 'left', 800, 1.2);
     ctx.fillStyle = 'rgba(143,227,255,0.25)';
-    ctx.fillRect(x + 16 * u, y + hgt - 13 * u, (wdt - 32 * u) * clamp(view.photoProgress, 0, 1), 5 * u);
+    ctx.fillRect(x + 16 * u, y + hgt - 11 * u, (wdt - 32 * u) * clamp(progress, 0, 1), 5 * u);
   }
 }
 
@@ -416,7 +428,7 @@ function drawObjectiveArrow(ctx, view, u) {
 }
 
 export function drawButton(ctx, x, y, wdt, hgt, label, opts = {}) {
-  const { hover = false, primary = false, u = 1, sub = null } = opts;
+  const { hover = false, primary = false, u = 1, sub = null, size = 20 } = opts;
   ctx.beginPath();
   ctx.roundRect(x, y, wdt, hgt, 13 * u);
   if (primary) {
@@ -431,7 +443,7 @@ export function drawButton(ctx, x, y, wdt, hgt, label, opts = {}) {
   ctx.strokeStyle = primary ? 'rgba(255,240,210,0.9)' : hover ? AMBER : PANEL_LINE;
   ctx.lineWidth = hover ? 2 : 1.3;
   ctx.stroke();
-  text(ctx, label, x + wdt / 2, y + hgt / 2 - (sub ? 11 * u : 0), 20 * u,
+  text(ctx, label, x + wdt / 2, y + hgt / 2 - (sub ? 11 * u : 0), size * u,
     primary ? '#3a2410' : INK, 'center', 800, 1.2);
   if (sub) text(ctx, sub, x + wdt / 2, y + hgt / 2 + 17 * u, 13.5 * u,
     primary ? 'rgba(58,36,16,0.8)' : 'rgba(244,233,212,0.72)', 'center', 600);

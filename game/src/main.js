@@ -5,9 +5,10 @@
 // archipelagos, drop medicine to island villages, thread storm rings,
 // photograph summits and land on cliff strips before dark.
 //
-// Four aircraft, three archipelagos, twelve sorties, forty-five
-// objectives, five objective kinds, dawn/noon/dusk/night, clear skies to
-// full storm. Keyboard and mouse, offline, no assets but code.
+// Four aircraft, three archipelagos, twelve sorties, forty-seven
+// objectives, six objective kinds, twenty-four sky-lighthouses in the
+// keeper's log, dawn/noon/dusk/night, clear skies to full storm.
+// Keyboard and mouse, offline, no assets but code.
 //
 // This file is the conductor: screens (title, hangar, sortie board,
 // briefing, free flight, help, settings), input, cameras, objective
@@ -32,9 +33,9 @@ const save = loadSave();
 function loadSave() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
-    if (raw) return { stars: {}, plane: 'moth', settings: {}, ...JSON.parse(raw) };
+    if (raw) return { stars: {}, lit: {}, log: { sorties: 0, seconds: 0 }, plane: 'moth', settings: {}, ...JSON.parse(raw) };
   } catch { /* fresh keeper */ }
-  return { stars: {}, plane: 'moth', settings: {} };
+  return { stars: {}, lit: {}, log: { sorties: 0, seconds: 0 }, plane: 'moth', settings: {} };
 }
 function persist() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* private mode */ }
@@ -66,6 +67,7 @@ const game = {
   elapsed: 0,
   drops: 0, dropHits: 0,
   photoHold: 0,
+  escortHold: 0,
   banner: '', bannerSub: '', bannerT: 0,
   flash: 0, damageFlash: 0,
   cameraMode: 'chase',
@@ -114,6 +116,7 @@ function startSortie(mission, planeId) {
   game.elapsed = 0;
   game.drops = 0; game.dropHits = 0;
   game.photoHold = 0;
+  game.escortHold = 0;
   game.result = null;
   game.particles = new Particles();
 
@@ -172,7 +175,7 @@ function menuScene() {
       // evening circuit over open water, flying into the sunset with the
       // lit islands off the starboard wing
       game.menuPlane = createPlane(AIRCRAFT[0], {
-        x: 350, z: 2950, y: 400, heading: -1.02, speed: 45, throttle: 0.72,
+        x: -350, z: 3750, y: 560, heading: -1.02, speed: 45, throttle: 0.72,
       });
       game.plane = game.menuPlane;
       // two beacons already lit for the backdrop
@@ -198,9 +201,18 @@ function completeObjective(note) {
   if (!obj) return;
   if (obj.type === 'beacon' && obj.ref) {
     obj.ref.lit = true;
+    // the keeper's log remembers every lantern ever relit, even though
+    // each night they all go dark again and want relighting
+    save.lit[`${game.map.id}:${obj.ref.name}`] = true;
+    persist();
     audio.beaconLit();
-    game.particles.burst(obj.x, obj.y, obj.z, 46, 26, 1.5, 5, 'rgba(255,205,120,A)');
+    game.particles.burst(obj.x, obj.y, obj.z, 64, 30, 1.7, 5.5, 'rgba(255,205,120,A)');
+    game.particles.ring(obj.x, obj.y, obj.z, 'rgba(255,205,120,A)');
     banner(`${obj.ref.name.toUpperCase()} LIT`, note || 'The light walks the water again');
+  } else if (obj.type === 'escort') {
+    audio.chime();
+    game.particles.burst(obj.x, obj.y, obj.z, 40, 20, 1.3, 5, 'rgba(160,235,255,A)');
+    banner('SHE HAS THE ROUTE', note || 'The post plane waggles her wings and turns for home');
   } else {
     audio.chime();
     game.particles.burst(game.plane.x, game.plane.y, game.plane.z, 30, 18, 1.1, 4.5, 'rgba(160,235,255,A)');
@@ -208,6 +220,7 @@ function completeObjective(note) {
   }
   game.objectiveIndex += 1;
   game.photoHold = 0;
+  game.escortHold = 0;
   if (game.objectiveIndex >= game.objectives.length) {
     finishSortie(true);
   } else {
@@ -226,6 +239,8 @@ function finishSortie(success, reason = '') {
     });
     const prev = save.stars[game.mission.id] || 0;
     save.stars[game.mission.id] = Math.max(prev, score.stars);
+    save.log.sorties += 1;
+    save.log.seconds += Math.round(game.elapsed);
     persist();
     game.result = { success, score, reason };
     audio.fanfare();
@@ -284,7 +299,7 @@ canvas.addEventListener('mousedown', () => {
 window.addEventListener('mouseup', () => { game.mouse.down = false; });
 
 function goBack() {
-  if (['hangar', 'missions', 'freeflight', 'help', 'settings'].includes(game.screen)) game.screen = 'title';
+  if (['hangar', 'missions', 'freeflight', 'help', 'settings', 'log'].includes(game.screen)) game.screen = 'title';
   else if (game.screen === 'briefing') game.screen = 'missions';
   else if (game.screen === 'debrief') game.screen = game.mission ? 'missions' : 'title';
 }
@@ -389,6 +404,7 @@ function updateFlying(dt) {
   game.damageFlash = Math.max(0, game.damageFlash - dt * 1.8);
   game.bannerT = Math.max(0, game.bannerT - dt);
 
+  updateEscort(dt);
   judgeObjective(dt);
   updateCamera(dt);
 
@@ -455,10 +471,32 @@ function judgeCrate(crate) {
   }
 }
 
+// The lost post plane: she circles her dark lantern at a frightened
+// 34 m/s, porpoising a little, until the keeper has flown close beside
+// her long enough that she trusts the route again.
+function updateEscort(dt) {
+  const obj = currentObjective();
+  if (!obj || obj.type !== 'escort') return;
+  obj.angle += (34 / obj.orbitR) * dt;
+  obj.x = obj.cx + Math.cos(obj.angle) * obj.orbitR;
+  obj.z = obj.cz + Math.sin(obj.angle) * obj.orbitR;
+  obj.y = obj.cy + Math.sin(game.time * 0.7) * 14;
+  obj.heading = Math.atan2(-Math.sin(obj.angle), -Math.cos(obj.angle));
+}
+
 function judgeObjective(dt) {
   const obj = currentObjective();
   const p = game.plane;
   if (!obj || game.screen !== 'flying') return;
+  if (obj.type === 'escort') {
+    const d = Math.hypot(p.x - obj.x, p.y - obj.y, p.z - obj.z);
+    const close = d < obj.r && !p.onGround;
+    game.escortHold = close
+      ? game.escortHold + dt
+      : Math.max(0, game.escortHold - dt * 0.45);
+    if (game.escortHold >= 8) completeObjective();
+    return;
+  }
   if (obj.type === 'ring' || obj.type === 'beacon') {
     if (!p.onGround && objectiveReached(p, obj)) completeObjective();
   } else if (obj.type === 'photo') {
@@ -497,6 +535,19 @@ function emitPlaneParticles(dt) {
         0, -0.6, 0, 0.7, 2.6, 'rgba(255,255,255,A)', 0, 0.4);
     }
   }
+  // lantern ribbons off both wingtips whenever the light is low: the
+  // keeper's signature written across the dusk
+  if (!p.onGround && game.palette.ambient < 0.85 && p.speed > 18) {
+    const rx = Math.cos(p.heading), rz = Math.sin(p.heading);
+    for (const side of [-1, 1]) {
+      if (Math.random() < dt * 34) {
+        game.particles.spawn(
+          p.x + rx * side * p.def.span * 0.5, p.y - 0.4, p.z + rz * side * p.def.span * 0.5,
+          -Math.sin(p.heading) * 3, -0.9, Math.cos(p.heading) * 3,
+          0.85, 1.15, side < 0 ? 'rgba(255,190,100,A)' : 'rgba(150,225,255,A)', -0.7, 0.5);
+      }
+    }
+  }
   if (p.onGround && p.speed > 14 && Math.random() < dt * 30) {
     game.particles.spawn(p.x, p.y - 1, p.z,
       (Math.random() - 0.5) * 6, 2.4, (Math.random() - 0.5) * 6,
@@ -514,9 +565,9 @@ function autopilotInput(p) {
     targetAlt = obj.y;
   } else {
     // menu backdrop: a long lazy S-turn into the sunset, wrapping home
-    if (p.x < -4300 || p.z < -2600) { p.x = 350; p.z = 2950; }
+    if (p.x < -4300 || p.z < -2600) { p.x = -350; p.z = 3750; }
     targetHeading = -1.02 + Math.sin(game.time * 0.07) * 0.38;
-    targetAlt = 400 + Math.sin(game.time * 0.13) * 55;
+    targetAlt = 560 + Math.sin(game.time * 0.13) * 55;
   }
   const rel = wrapAngle(targetHeading - p.heading);
   const roll = clamp(rel * 1.5, -0.75, 0.75) - p.roll * 0.55;
@@ -539,7 +590,7 @@ function updateMenuScene(dt) {
   audio.menu(dt);
   // slow orbiting chase camera for the backdrop
   const orbit = game.time * 0.055;
-  const dist = 46;
+  const dist = 33;
   const cx = p.x - Math.sin(p.heading + Math.sin(orbit) * 0.85) * dist;
   const cz = p.z + Math.cos(p.heading + Math.sin(orbit) * 0.85) * dist;
   game.cam.x = lerp(game.cam.x, cx, dt * 1.6);
@@ -620,6 +671,7 @@ function sceneView() {
     palette: game.palette, weather: game.weather,
     time: game.time, plane: game.plane,
     objective: game.screen === 'flying' || game.screen === 'paused' ? currentObjective() : null,
+    escortDef: AIRCRAFT[0],
     particles: game.particles, traffic: game.traffic,
     quality: settings.quality, flash: game.flash,
   };
@@ -702,7 +754,7 @@ function addButton(x, y, w, h, label, action, opts = {}) {
   const hover = game.mouse.x >= x && game.mouse.x <= x + w &&
     game.mouse.y >= y && game.mouse.y <= y + h;
   game.buttons.push({ x, y, w, h, action });
-  drawButton(ctx, x, y, w, h, label, { hover, u: opts.u || 1, primary: opts.primary, sub: opts.sub });
+  drawButton(ctx, x, y, w, h, label, { hover, u: opts.u || 1, primary: opts.primary, sub: opts.sub, size: opts.size });
   return hover;
 }
 
@@ -752,7 +804,7 @@ function drawTitle(u) {
   ctx.beginPath(); ctx.arc(cx, h * 0.275, 30 * u, 0, TAU); ctx.fill();
   text(ctx, 'Relight the sky-lighthouses before dark — medicine, mail and lantern oil, by air.',
     cx, h * 0.322, 21 * u, INK, 'center', 600);
-  text(ctx, `4 aircraft · 3 archipelagos · 12 sorties · ${totalObjectives()} objectives · storms & night landings`,
+  text(ctx, `4 aircraft · 3 archipelagos · 12 sorties · ${totalObjectives()} objectives · 24 sky-lighthouses`,
     cx, h * 0.362, 17.5 * u, CYAN, 'center', 700, 1.2);
 
   const bw = 400 * u, bh = 62 * u, bx = cx - bw / 2;
@@ -763,15 +815,17 @@ function drawTitle(u) {
   addButton(bx, by, bw, bh, 'FREE FLIGHT', () => { game.screen = 'freeflight'; },
     { u, sub: 'Any map, any hour, any weather' });
   by += bh + 16 * u;
-  const half = (bw - 14 * u) / 2;
-  addButton(bx, by, half, 54 * u, 'HANGAR', () => { game.screen = 'hangar'; }, { u });
-  addButton(bx + half + 14 * u, by, half, 54 * u, 'HOW TO FLY', () => { game.screen = 'help'; }, { u });
+  const third = (bw - 24 * u) / 3;
+  addButton(bx, by, third, 54 * u, 'HANGAR', () => { game.screen = 'hangar'; }, { u, size: 15 });
+  addButton(bx + third + 12 * u, by, third, 54 * u, "KEEPER'S LOG", () => { game.screen = 'log'; }, { u, size: 15 });
+  addButton(bx + (third + 12 * u) * 2, by, third, 54 * u, 'HOW TO FLY', () => { game.screen = 'help'; }, { u, size: 15 });
   by += 54 * u + 14 * u;
   addButton(bx, by, bw, 46 * u, 'SETTINGS', () => { game.screen = 'settings'; }, { u });
 
   const totalStars = Object.values(save.stars).reduce((a, b) => a + b, 0);
-  text(ctx, totalStars > 0
-    ? `Keeper's record: ${totalStars} of 36 stars lit`
+  const litCount = Object.keys(save.lit).length;
+  text(ctx, totalStars > 0 || litCount > 0
+    ? `Keeper's record: ${totalStars} of 36 stars · ${litCount} of 24 lanterns relit`
     : 'W/S throttle · arrows bank & pitch · F drops a crate · mouse steers too',
     cx, h - 34 * u, 16.5 * u, 'rgba(244,233,212,0.88)', 'center', 600);
 }
@@ -871,7 +925,7 @@ function drawMissions(u) {
   MAPS.forEach((map, mi) => {
     const x = startX + mi * (colW + 18 * u);
     text(ctx, map.name.toUpperCase(), x + colW / 2, 146 * u, 19 * u, AMBER, 'center', 800, 1.6);
-    text(ctx, map.blurb, x + colW / 2, 172 * u, 13 * u, 'rgba(244,233,212,0.72)', 'center', 600);
+    text(ctx, map.blurb, x + colW / 2, 172 * u, 12 * u, 'rgba(244,233,212,0.72)', 'center', 600);
     missionsForMap(map.id).forEach((mission, i) => {
       const y = 196 * u + i * 128 * u;
       const cardH = 114 * u;
@@ -887,11 +941,12 @@ function drawMissions(u) {
       text(ctx, `${String(n).padStart(2, '0')}`, x + 30 * u, y + 34 * u, 24 * u, 'rgba(255,196,92,0.55)', 'center', 900);
       text(ctx, mission.name, x + 62 * u, y + 32 * u, 20.5 * u, INK, 'left', 800);
       starRow(x + colW - 58 * u, y + 32 * u, save.stars[mission.id] || 0, u * 0.82);
-      const kinds = [...new Set(mission.objectives.map((o) => o.type))].join(' · ');
+      const kindNames = { beacon: 'beacon', ring: 'ring', drop: 'drop', photo: 'photo', escort: 'escort', land: 'land' };
+      const kinds = [...new Set(mission.objectives.map((o) => kindNames[o.type]))].join(' · ');
       text(ctx, `${TIMES[mission.time].label} · ${WEATHERS[mission.weather].label} · ${aircraftById(mission.plane).name}`,
-        x + 62 * u, y + 60 * u, 13.5 * u, CYAN, 'left', 600);
+        x + 62 * u, y + 60 * u, 13 * u, CYAN, 'left', 600);
       text(ctx, `${mission.objectives.length} objectives — ${kinds} · par ${fmtClock(mission.par)}`,
-        x + 62 * u, y + 84 * u, 13.5 * u, 'rgba(244,233,212,0.78)', 'left', 600);
+        x + 62 * u, y + 84 * u, 12.5 * u, 'rgba(244,233,212,0.78)', 'left', 600);
       game.buttons.push({
         x, y, w: colW, h: cardH,
         action: () => {
@@ -992,8 +1047,8 @@ function drawHelp(u) {
   const w = canvas.width;
   screenHeader(u, 'HOW TO FLY', 'Throttle and turn discipline, keeper — the rest is weather');
   const pw = Math.min(880 * u, w - 80 * u);
-  const x = w / 2 - pw / 2, y = 150 * u;
-  panel(ctx, x, y, pw, 520 * u, 18 * u);
+  const x = w / 2 - pw / 2, y = 140 * u;
+  panel(ctx, x, y, pw, 556 * u, 18 * u);
   const rows = [
     ['W / S  (or Shift / Ctrl)', 'Throttle up and down. Speed is life; the stall is not.'],
     ['← →  or  A / D', 'Bank. A steep bank turns fast but sinks — ease her round.'],
@@ -1014,9 +1069,56 @@ function drawHelp(u) {
     'Birds circling mark a thermal — ride it up for free altitude.',
     'Land gentle: sink under control, wings level, aligned with the strip.',
     'The Harbour Gull lands on water. Nobody else does. Remember that.',
+    'A lost post plane needs you close beside her — stay within 320 m.',
   ];
   tips.forEach((tip, i) => {
     text(ctx, `✦  ${tip}`, x + 44 * u, y + 424 * u + i * 30 * u, 15.5 * u, CYAN, 'left', 600);
+  });
+}
+
+// The keeper's log: every sky-lighthouse on the three charts, whether
+// this keeper has ever relit it, and the record of the work so far.
+// The lanterns go dark again each night; the log is what proves the
+// route was ever lit at all.
+function drawLog(u) {
+  const w = canvas.width;
+  const litCount = Object.keys(save.lit).length;
+  const totalStars = Object.values(save.stars).reduce((a, b) => a + b, 0);
+  screenHeader(u, "THE KEEPER'S LOG",
+    `${litCount} of 24 lanterns relit · ${totalStars} of 36 stars · ` +
+    `${save.log.sorties} sorties flown · ${fmtClock(save.log.seconds)} on the route`);
+  const colW = Math.min(392 * u, (w - 80 * u) / 3);
+  const startX = w / 2 - (colW * 3 + 36 * u) / 2;
+  MAPS.forEach((map, mi) => {
+    const x = startX + mi * (colW + 18 * u);
+    const landmarks = buildLandmarks(map);
+    text(ctx, map.name.toUpperCase(), x + colW / 2, 146 * u, 19 * u, AMBER, 'center', 800, 1.6);
+    landmarks.beacons.forEach((b, i) => {
+      const y = 186 * u + i * 56 * u;
+      const lit = !!save.lit[`${map.id}:${b.name}`];
+      panel(ctx, x, y, colW, 46 * u, 11 * u);
+      // little striped tower glyph, lamp lit or dark
+      const tx = x + 30 * u, ty = y + 23 * u;
+      for (let band = 0; band < 3; band++) {
+        ctx.fillStyle = band % 2
+          ? 'rgba(242,238,228,0.9)'
+          : (map.id === 'frostmere' ? '#3e60a8' : '#c44030');
+        ctx.fillRect(tx - 6 * u + band * 1.2 * u, ty + 8 * u - band * 9 * u,
+          (12 - band * 2.4) * u, 9 * u);
+      }
+      const glow = ctx.createRadialGradient(tx, ty - 24 * u, 0, tx, ty - 24 * u, 17 * u);
+      glow.addColorStop(0, lit ? 'rgba(255,232,170,0.98)' : 'rgba(255,150,80,0.30)');
+      glow.addColorStop(1, 'rgba(255,170,70,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(tx, ty - 24 * u, 17 * u, 0, TAU); ctx.fill();
+      text(ctx, b.name, x + 58 * u, ty, 17 * u, lit ? INK : 'rgba(244,233,212,0.55)', 'left', 700);
+      text(ctx, lit ? '✦ relit' : 'dark', x + colW - 20 * u, ty, 14 * u,
+        lit ? AMBER : 'rgba(244,233,212,0.45)', 'right', 700);
+    });
+    const done = missionsForMap(map.id)
+      .filter((m) => (save.stars[m.id] || 0) > 0).length;
+    text(ctx, `${done} of 4 sorties completed on this chart`,
+      x + colW / 2, 186 * u + 8 * 56 * u + 16 * u, 14 * u, CYAN, 'center', 600);
   });
 }
 
@@ -1146,7 +1248,8 @@ function drawFlying(u) {
     elapsed: game.elapsed, proj: game.lastProj, map: game.map,
     landmarks: game.landmarks, weather: game.weather, time: game.time,
     banner: game.banner, bannerT: game.bannerT,
-    photoProgress: game.photoHold / 1.6, groundBelow,
+    photoProgress: game.photoHold / 1.6,
+    escortProgress: game.escortHold / 8, groundBelow,
   });
   if (game.damageFlash > 0.02) {
     ctx.fillStyle = `rgba(255,70,40,${(game.damageFlash * 0.22).toFixed(3)})`;
@@ -1161,9 +1264,9 @@ function drawFlying(u) {
 // screenshots. No shot mode, no staging: normal play is untouched.
 function stageShot(name) {
   game.shotMode = name;
-  if (name === 'title' || name === 'hangar' || name === 'missions') {
+  if (name === 'title' || name === 'hangar' || name === 'missions' || name === 'log') {
     menuScene();
-    game.screen = name === 'title' ? 'title' : name;
+    game.screen = name;
     // settle the backdrop camera instantly
     for (let i = 0; i < 90; i++) updateMenuScene(1 / 30);
     return;
@@ -1172,11 +1275,12 @@ function stageShot(name) {
     startSortie(MISSIONS[0], 'moth');
     const p = game.plane;
     const obj = currentObjective();
-    p.x = obj.x - 980; p.z = obj.z + 680; p.y = obj.y + 16;
+    p.x = obj.x - 760; p.z = obj.z + 540; p.y = obj.y + 10;
     p.heading = Math.atan2(obj.x - p.x, -(obj.z - p.z));
     p.speed = 47; p.throttle = 0.78; p.onGround = false;
     game.elapsed = 64;
     game.landmarks.beacons[3].lit = true;
+    game.landmarks.beacons[7].lit = true;
     snapCamera();
   } else if (name === 'canyon') {
     startSortie(MISSIONS[4], 'dart');
@@ -1233,6 +1337,7 @@ function frame(ts) {
   else if (game.screen === 'briefing') drawBriefing(u);
   else if (game.screen === 'freeflight') drawFreeFlight(u);
   else if (game.screen === 'help') drawHelp(u);
+  else if (game.screen === 'log') drawLog(u);
   else if (game.screen === 'settings') drawSettings(u);
   else if (game.screen === 'flying') drawFlying(u);
   else if (game.screen === 'paused') { drawFlying(u); drawPaused(u); }

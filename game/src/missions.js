@@ -1,6 +1,7 @@
 // Lantern Line — the sortie board: twelve missions across three
-// archipelagos, built from five objective kinds (relight a sky-lighthouse,
-// thread a ring, drop a crate, photograph a landmark, land the strip).
+// archipelagos, built from six objective kinds (relight a sky-lighthouse,
+// thread a ring, drop a crate, photograph a landmark, shepherd a lost
+// post plane home by lantern-light, land the strip).
 //
 // Objectives name landmarks rather than raw coordinates wherever they can,
 // so a beacon objective always sits on its lighthouse and a landing always
@@ -12,6 +13,7 @@ const ring = (x, z, alt, r = 95) => ({ type: 'ring', x, z, alt, r });
 const drop = (near, label) => ({ type: 'drop', near, label });
 const photo = (x, z, alt, label) => ({ type: 'photo', x, z, alt, label });
 const land = (name) => ({ type: 'land', name });
+const escort = (near) => ({ type: 'escort', near });
 
 export const MISSIONS = [
   // ---------------------------------------------------------- Ember Isles
@@ -39,9 +41,10 @@ export const MISSIONS = [
   {
     id: 'night-mail', map: 'ember', name: 'Night Mail', time: 'night', weather: 'clear',
     plane: 'owl', start: 'air', par: 660,
-    brief: 'The long night circuit: East Ember, Harbour Light and West Ember, ' +
-      'then home by lantern-light alone. Mind your fuel — the Owl sips, but the sea is wide.',
-    objectives: [beacon('East Ember'), beacon('Harbour Light'), beacon('West Ember'), land('Lantern Field')],
+    brief: 'The long night circuit: East Ember and Harbour Light, then a lost ' +
+      'post plane circling in the dark — shepherd her by your lantern until she ' +
+      'finds the route — West Ember, and home. Mind your fuel; the sea is wide.',
+    objectives: [beacon('East Ember'), beacon('Harbour Light'), escort('Harbour Light'), beacon('West Ember'), land('Lantern Field')],
   },
   // -------------------------------------------------------- Saffron Canyon
   {
@@ -90,9 +93,10 @@ export const MISSIONS = [
   {
     id: 'aurora-watch', map: 'frostmere', name: 'Aurora Watch', time: 'night', weather: 'clear',
     plane: 'owl', start: 'air', par: 600,
-    brief: 'Aurora over the peaks and three lanterns dark beneath it. ' +
-      'Relight them all and land on the lake ice under the lights.',
-    objectives: [beacon('Aurora Lamp'), beacon('Pine Lantern'), beacon('West Frost'), land('Lake Ice Strip')],
+    brief: 'Aurora over the peaks and three lanterns dark beneath it. A mail ' +
+      'plane is lost under the lights, too — fly formation with her until her ' +
+      'nerve comes back, relight every lantern, and land on the lake ice.',
+    objectives: [beacon('Aurora Lamp'), escort('Aurora Lamp'), beacon('Pine Lantern'), beacon('West Frost'), land('Lake Ice Strip')],
   },
   {
     id: 'last-light', map: 'frostmere', name: 'The Last Light', time: 'dusk', weather: 'storm',
@@ -134,6 +138,15 @@ export function buildObjectives(mission, landmarks) {
     if (spec.type === 'photo') {
       return { type: 'photo', x: spec.x, z: spec.z, y: spec.alt, r: 420,
         label: `Photograph ${spec.label}`, verb: 'Hold steady inside the frame' };
+    }
+    if (spec.type === 'escort') {
+      // The lost post plane circles the dark lantern, too frightened to
+      // leave it. Her position is live state: main.js flies her round the
+      // beacon and the objective point rides with her.
+      const b = landmarks.beacons.find((x) => x.name === spec.near);
+      return { type: 'escort', x: b.x + 520, z: b.z, y: b.y + 300, r: 320, ref: b,
+        cx: b.x, cz: b.z, cy: b.y + 300, orbitR: 520, angle: 0, heading: 0,
+        label: 'Shepherd the lost post plane', verb: 'Stay within 320 m of her' };
     }
     const strip = landmarks.runways.find((x) => x.name === spec.name);
     return { type: 'land', x: strip.x, z: strip.z, y: strip.y, r: 200, ref: strip,
